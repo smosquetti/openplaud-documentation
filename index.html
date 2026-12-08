@@ -260,8 +260,9 @@ section.doc+section.doc{margin-top:78px}
       <div class="nav-group">
         <button data-group="ops">Operations</button>
         <a href="#protocol"><span class="idx">08</span> XMPP Protocol</a>
-        <a href="#deployment"><span class="idx">09</span> Deployment</a>
-        <a href="#testing"><span class="idx">10</span> Test &amp; Troubleshooting</a>
+        <a href="#k3d-demo"><span class="idx">09</span> Deploy on k3d</a>
+        <a href="#deployment"><span class="idx">10</span> Local development</a>
+        <a href="#testing"><span class="idx">11</span> Test &amp; Troubleshooting</a>
       </div>
     </nav>
   </aside>
@@ -314,7 +315,8 @@ section.doc+section.doc{margin-top:78px}
     <a href="#fed-operator">Operator console</a>
     <a href="#fed-client">Customer bubble</a>
     <a href="#protocol">XMPP protocol</a>
-    <a href="#deployment">Deployment</a>
+    <a href="#k3d-demo">Deploy on k3d</a>
+    <a href="#deployment">Local development</a>
     <a href="#testing">Test &amp; troubleshooting</a>
   </div>
 </section>
@@ -848,9 +850,174 @@ POST /api/v1/chatroom          { "customerId": "…", "group": "…&lt;groupUUID
     </ol>
   </div>
 </section>
+<section class="doc" id="k3d-demo">
+  <span class="eyebrow"><span class="n">09</span> Deploy on k3d</span>
+  <h1>Deploy the full platform on k3d</h1>
+  <p class="lead">The <span class="mono">openplaud-argocd</span> repository (branch <span class="mono">demo</span>) ships the Helm charts and the ApplicationSet that install the entire platform in one go. Follow the steps below and every app ends up on your machine over plain HTTP on port <span class="mono">8080</span> — no TLS, no certificates, no <span class="mono">values.yaml</span> edits.</p>
+
+  <h2>What you'll be able to open</h2>
+  <table>
+    <tr><th>URL</th><th>App</th></tr>
+    <tr><td class="mono">http://client.localtest.me:8080</td><td>Customer chat bubble</td></tr>
+    <tr><td class="mono">http://admin.localtest.me:8080</td><td>Admin console</td></tr>
+    <tr><td class="mono">http://operator.localtest.me:8080</td><td>Operator console</td></tr>
+    <tr><td class="mono">http://api-admin.localtest.me:8080</td><td>Admin REST API (base path <span class="mono">/api/v1</span>)</td></tr>
+    <tr><td class="mono">http://xmpp.localtest.me:8080/websocket</td><td>XMPP WebSocket (ejabberd)</td></tr>
+  </table>
+  <p><span class="mono">*.localtest.me</span> is a public wildcard domain that resolves to <span class="mono">127.0.0.1</span> on every OS, so no DNS or certificate setup is needed. k3d's built-in load balancer accepts all five hosts on <span class="mono">:8080</span>; the Traefik Ingress created by the <span class="mono">openplaud-ingress</span> chart routes each one by its <span class="mono">Host</span> header.</p>
+
+  <h2>Prerequisites</h2>
+  <table>
+    <tr><th>Tool</th><th>Used for</th><th>Check</th></tr>
+    <tr><td>Docker</td><td>k3d runs the k3s node containers inside it</td><td class="mono">docker version</td></tr>
+    <tr><td>git</td><td>Cloning the demo branch</td><td class="mono">git --version</td></tr>
+    <tr><td>k3d (5.x)</td><td>Containerized k3s cluster + built-in nginx load balancer</td><td class="mono">k3d version</td></tr>
+    <tr><td>kubectl</td><td>Cluster access, applying the project &amp; ApplicationSet</td><td class="mono">kubectl version --client</td></tr>
+    <tr><td>helm</td><td>Installing Traefik into the cluster</td><td class="mono">helm version</td></tr>
+  </table>
+  <p>Quick installs (Linux, amd64 — see the linked docs for macOS/Windows):</p>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code># Docker  →  https://docs.docker.com/get-docker/
+
+# k3d  →  https://k3d.io
+curl -sSL https://raw.githubusercontent.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 \
+  | install -o /usr/local/bin/k3d
+
+# kubectl  →  https://kubernetes.io/docs/tasks/tools/
+
+# helm
+curl -fsSL https://get.helm.sh/ | sh</code></pre>
+  </div>
+  <p>ArgoCD itself is installed <b>into the cluster</b> in step 4 — nothing to install on the host. The optional <span class="mono">argocd</span> CLI is only needed if you prefer <span class="mono">argocd app list</span> over <span class="mono">kubectl</span>.</p>
+
+  <h2>Step 1 · Clone the repository (demo branch)</h2>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>git clone -b demo https://github.com/smosquetti/openplaud-argocd.git
+cd openplaud-argocd</code></pre>
+  </div>
+  <p>Only two files from the local clone are applied directly — <span class="mono">raw/appproject.yaml</span> and <span class="mono">charts/applicationset.yaml</span>. The charts themselves are fetched by ArgoCD straight from the public repository, so the cluster always syncs the <span class="mono">demo</span> branch.</p>
+
+  <h2>Step 2 · Create the k3d cluster</h2>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>k3d cluster create openplaud-dev-cluster -p 8080:80</code></pre>
+  </div>
+  <p>Two values must stay exactly as they are:</p>
+  <ul>
+    <li><b>The cluster name — <span class="mono">openplaud-dev-cluster</span>.</b> k3d exposes each cluster as the kubeconfig context <span class="mono">k3d-&lt;name&gt;</span>, so this one registers with ArgoCD as <span class="mono">k3d-openplaud-dev-cluster</span> — exactly the <span class="mono">destination.name</span> the ApplicationSet targets.</li>
+    <li><b><span class="mono">-p 8080:80</span></b> exposes k3d's built-in load balancer on your machine's port 8080 — the single port that serves all five apps (HTTP only, no TLS).</li>
+  </ul>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>k3d list
+kubectl get nodes</code></pre>
+  </div>
+
+  <h2>Step 3 · Install Traefik</h2>
+  <p>The <span class="mono">openplaud-ingress</span> chart renders Ingress objects with <span class="mono">ingressClassName: traefik</span>, so the cluster needs a Traefik ingress controller with that class:</p>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>helm repo add traefik https://traefik.github.io/charts
+helm repo update
+helm install traefik traefik/traefik -n kube-system --create-namespace</code></pre>
+  </div>
+  <p>When it's ready, <span class="mono">kubectl get svc -n kube-system traefik</span> shows a <span class="mono">LoadBalancer</span> service on 80/443 — k3d's load balancer forwards <span class="mono">:8080</span> to it automatically.</p>
+
+  <h2>Step 4 · Install ArgoCD</h2>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>kubectl create namespace argocd
+kubectl apply -n argocd -k https://github.com/argoproj/argo-cd/releases/download/v3.6.4/install/</code></pre>
+  </div>
+  <p>On first start the server generates a random admin password — save it, you'll need it for the UI in step 8:</p>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath='{.data.password}' | base64 -d</code></pre>
+  </div>
+
+  <h2>Step 5 · Register the cluster with ArgoCD</h2>
+  <p>The ApplicationSet's <span class="mono">destination.name</span> is <span class="mono">k3d-openplaud-dev-cluster</span> — ArgoCD only syncs into clusters it knows by that exact name. Register the k3d cluster you just created under that name:</p>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code># A dedicated kubeconfig whose only context is k3d-openplaud-dev-cluster
+export KUBECONFIG="$(k3d kubeconfig write openplaud-dev-cluster)"
+
+# Register it with ArgoCD under the exact name the charts expect
+kubectl -n argocd create secret generic k3d-openplaud-dev-cluster \
+  --from-file=config="$KUBECONFIG"
+
+kubectl -n argocd get secret k3d-openplaud-dev-cluster</code></pre>
+  </div>
+  <p>ArgoCD picks up any <span class="mono">generic</span> secret in its own namespace that has a <span class="mono">config</span> key — the secret <b>name</b> is the cluster name. The kubeconfig that <span class="mono">k3d kubeconfig write</span> produces points at the cluster's load-balancer container, which is reachable from inside the cluster, so no extra port exposure is needed. The <span class="mono">export KUBECONFIG</span> above also makes the <span class="mono">kubectl</span> commands in the following steps target the new cluster directly.</p>
+
+  <h2>Step 6 · Create the AppProject</h2>
+  <p>The project <span class="mono">openplaud</span> lives in the <span class="mono">argocd</span> namespace and is defined in the repository — apply it as-is. It already whitelists the demo repository, the <span class="mono">k3d-openplaud-dev-cluster</span> destination and the <span class="mono">default</span> / <span class="mono">kube-system</span> / <span class="mono">monitoring</span> namespaces:</p>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>kubectl apply -f raw/appproject.yaml
+kubectl get appproject -n argocd</code></pre>
+  </div>
+
+  <h2>Step 7 · Apply the ApplicationSet</h2>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>kubectl apply -f charts/applicationset.yaml</code></pre>
+  </div>
+  <p>This single manifest fans out into <b>eight Applications</b> — one per chart under <span class="mono">charts/</span>. Each runs in project <span class="mono">openplaud</span>, syncs into namespace <span class="mono">default</span> (auto-created, <span class="mono">CreateNamespace=true</span>) with <span class="mono">prune</span> + <span class="mono">selfHeal</span> automation:</p>
+  <table>
+    <tr><th>Application</th><th>Deploys</th><th>Service (cluster-internal)</th></tr>
+    <tr><td class="mono">ejabberd</td><td>ejabberd 26.9 with MucSub and the <span class="mono">conference</span> MUC service</td><td class="mono">ejabberd-svc:5280</td></tr>
+    <tr><td class="mono">openplaud-srv-admin</td><td>Kotlin REST API (2 replicas)</td><td class="mono">openplaud-srv-admin-svc:8082</td></tr>
+    <tr><td class="mono">postgresql</td><td>PostgreSQL 17 — database <span class="mono">openplaud</span>, PVC <span class="mono">postgres-pvc</span></td><td class="mono">postgres-svc:5432</td></tr>
+    <tr><td class="mono">redis</td><td>Redis 7</td><td class="mono">redis-svc:6379</td></tr>
+    <tr><td class="mono">openplaud-fed-admin</td><td>Admin console (Next.js)</td><td class="mono">openplaud-fed-admin-svc:80</td></tr>
+    <tr><td class="mono">openplaud-fed-operator</td><td>Operator console (Next.js, 2 replicas)</td><td class="mono">openplaud-fed-operator-svc:80</td></tr>
+    <tr><td class="mono">openplaud-fed-client</td><td>Customer bubble (Next.js, 2 replicas)</td><td class="mono">openplaud-fed-client-svc:80</td></tr>
+    <tr><td class="mono">openplaud-ingress</td><td>Traefik Ingress routing the five <span class="mono">*.localtest.me</span> hosts</td><td>—</td></tr>
+  </table>
+  <div class="note">
+    <div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></div>
+    <p><b>No <span class="mono">values.yaml</span> changes are needed.</b> The cluster context (<span class="mono">k3d-openplaud-dev-cluster</span>), AppProject (<span class="mono">openplaud</span>), target namespace (<span class="mono">default</span>) and the <span class="mono">*.localtest.me</span> hosts are all fixed by the chart defaults — which is why step 2 must use exactly that cluster name. If you do rename anything, change the <span class="mono">values.yaml</span> files <i>and</i> <span class="mono">raw/appproject.yaml</span> / <span class="mono">charts/applicationset.yaml</span> to match.</p>
+  </div>
+  <div class="note warn">
+    <div class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h16.9a2 2 0 0 0 1.7-3L14.7 3.9a2 2 0 0 0-3.5 0z"/></svg></div>
+    <p><b>Apply <span class="mono">charts/applicationset.yaml</span></b> — not <span class="mono">raw/applicationset.yaml</span>, which is a stale copy (it targets the <span class="mono">develop</span> branch and <span class="mono">raw/</span> chart paths).</p>
+  </div>
+
+  <h2>Step 8 · Watch it come up</h2>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>kubectl get pods -n default -w</code></pre>
+  </div>
+  <p>Or watch the sync live in the ArgoCD UI. It is port-forwarded, not on <span class="mono">:8080</span> (that port is reserved for the platform's five apps):</p>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code>kubectl -n argocd port-forward svc/argocd-server 8081:443</code></pre>
+  </div>
+  <p>Open <span class="mono">http://localhost:8081</span> and log in as <span class="mono">admin</span> with the password from step 4. All eight applications should read <b>Synced</b> + <b>Healthy</b>, and every pod in <span class="mono">default</span> should be <span class="mono">Running</span> — at which point the five URLs at the top of this section are live on your machine.</p>
+
+  <h2>Tear down</h2>
+  <div class="codeblock">
+    <div class="cb-head"><span class="dots"><i></i><i></i><i></i></span><span class="lang">shell</span></div>
+<pre><code># Remove the applications (their resources are pruned automatically)
+kubectl delete -f charts/applicationset.yaml
+kubectl delete -f raw/appproject.yaml
+
+# Optionally uninstall the tooling
+kubectl delete ns argocd
+helm uninstall traefik -n kube-system
+
+# Remove the whole cluster (nodes, volumes, everything)
+k3d cluster delete openplaud-dev-cluster</code></pre>
+  </div>
+  <p>Deleting the cluster also drops the <span class="mono">postgres-pvc</span> volume — the database contents are not preserved.</p>
+</section>
 <section class="doc" id="deployment">
-  <span class="eyebrow"><span class="n">09</span> Deployment</span>
-  <h1>Deployment</h1>
+  <span class="eyebrow"><span class="n">10</span> Local development</span>
+  <h1>Local development</h1>
   <p class="lead">Five ports, three moving parts (PostgreSQL, Redis, ejabberd 26.9 + MucSub), one Kotlin API, three frontends. Boot them in dependency order and the API is the only thing the frontends ever talk to.</p>
 
   <h2>Prerequisites &amp; ports</h2>
@@ -927,7 +1094,7 @@ http://localhost:8080/api/v1/openapi.json</code></pre>
   </div>
 </section>
 <section class="doc" id="testing">
-  <span class="eyebrow"><span class="n">10</span> Test &amp; Troubleshooting</span>
+  <span class="eyebrow"><span class="n">11</span> Test &amp; Troubleshooting</span>
   <h1>Testing &amp; troubleshooting</h1>
   <p class="lead">The operator project ships a <span class="mono">strophe-test/</span> harness — plain Node, no browser — that drives a real Strophe 5 connection against a live ejabberd so the XMPP behavior can be asserted outside the UI.</p>
 
