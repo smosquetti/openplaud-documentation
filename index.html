@@ -788,7 +788,9 @@ POST /api/v1/chatroom          { "customerId": "…", "group": "…&lt;groupUUID
   <div class="tabs" data-tabs>
     <button class="tab active" data-tab="gotchas">Strophe 5 gotchas</button>
     <button class="tab" data-tab="stanzas">Key stanzas</button>
-    <div class="tabpane" data-pane="gotchas">
+  </div>
+
+  <div class="tabpane active" data-pane="gotchas">
       <table>
         <tr><th>Gotcha</th><th>Why it bites</th></tr>
         <tr><td>Handlers must return <span class="mono">true</span></td><td>A handler that returns <span class="mono">false</span>/undefined gets its stanza dropped — the message "never arrives".</td></tr>
@@ -822,7 +824,6 @@ POST /api/v1/chatroom          { "customerId": "…", "group": "…&lt;groupUUID
   &lt;/event&gt;
 &lt;/message&gt;</code></pre>
       </div>
-    </div>
   </div>
 
   <h2>Call lifecycle — step player</h2>
